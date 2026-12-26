@@ -6,7 +6,7 @@ Built as a zero-dependency static site — plain HTML, CSS and JavaScript. No bu
 
 ## Live
 
-- **Vercel:** https://learning-roadmap.vercel.app
+- **Vercel:** https://learning-roadmap-sage.vercel.app
 - **GitHub:** https://github.com/bishwocchhetri/learning-roadmap
 
 ## What it does
