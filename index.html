@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Learning Roadmap · Progress Tracker</title>
+  <meta name="description" content="Six-month learning roadmap tracker — Python backend + applied ML. Dec 2026 → Jun 2027." />
+  <meta name="theme-color" content="#09090b" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>Learning Roadmap</span>
+      </a>
+      <div class="topbar-right">
+        <div class="topbar-progress" aria-hidden="true">
+          <span id="topPercent">0%</span>
+          <span class="bar mini"><i id="topBar"></i></span>
+        </div>
+        <button class="btn-ghost" id="resetBtn" type="button">Reset</button>
+      </div>
+    </div>
+    <div class="topbar-line"><i id="topLine"></i></div>
+  </header>
+
+  <main class="wrap" id="top">
+    <section class="hero">
+      <p class="eyebrow"><span class="eyebrow-line"></span>B.Tech CSE · Dec 2026 → Jun 2027</p>
+      <h1>Learning <span class="outline">Roadmap</span></h1>
+      <p class="lede">From fundamentals to hired — six months, two tracks: <strong>Python backend</strong> (primary) + <strong>applied ML</strong> (differentiator).</p>
+
+      <div class="hero-stats">
+        <div class="stat"><strong id="doneCount">0</strong><span>done</span></div>
+        <div class="stat"><strong id="totalCount">0</strong><span>total</span></div>
+        <div class="stat"><strong id="percentCount">0%</strong><span>complete</span></div>
+        <div class="stat"><strong id="focusLeft">0</strong><span>focus left</span></div>
+      </div>
+
+      <div class="hero-progress"><i id="heroBar"></i></div>
+
+      <div class="hero-meta">
+        <p>Progress saves automatically in this browser.</p>
+        <p class="legend">
+          <span class="badge done">DONE</span> pre-checked from your roadmap
+          <span class="sep">·</span>
+          <span class="badge focus">FOCUS</span> priority for hiring
+        </p>
+      </div>
+    </section>
+
+    <div class="controls">
+      <h2 class="section-label">The plan</h2>
+      <div class="controls-right">
+        <button class="btn-ghost" id="expandAll" type="button">Expand all</button>
+        <button class="btn-ghost" id="collapseAll" type="button">Collapse all</button>
+      </div>
+    </div>
+
+    <div id="stages" class="stages"></div>
+
+    <section class="card reveal" id="budgetCard" aria-labelledby="budgetTitle"></section>
+
+    <section class="card reveal" id="rulesCard" aria-labelledby="rulesTitle"></section>
+
+    <section class="card reveal" id="selfCheckCard" aria-labelledby="selfCheckTitle"></section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <p>Generated 23 Dec 2026 · Bishwojit Chhetri · <a href="https://github.com/bishwocchhetri" target="_blank" rel="noopener">GitHub</a> · <a href="https://portfolio-27-two.vercel.app" target="_blank" rel="noopener">Portfolio</a></p>
+      <p class="footer-dim">Progress is stored locally in your browser.</p>
+    </div>
+  </footer>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
