@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "learning-roadmap-v1";
+  const TIMER_KEY = "learning-roadmap-timer-v1";
   const ROADMAP = window.ROADMAP;
 
   /* Flatten items for progress math */
@@ -14,6 +15,7 @@
       });
     });
   });
+  const itemById = new Map(allItems.map((item) => [item.id, item]));
 
   const defaultChecked = () => {
     const checked = {};
@@ -61,6 +63,295 @@
 
   const $ = (id) => document.getElementById(id);
 
+  /* ————————————————————————————————————————
+     Focus timer
+     ———————————————————————————————————————— */
+
+  const MODES = {
+    focus: { label: "Focus", minutes: 25 },
+    short: { label: "Short break", minutes: 5 },
+    long: { label: "Long break", minutes: 15 },
+  };
+  const RING_C = 2 * Math.PI * 62;
+  const DEFAULT_HINT = "Focus minutes are added to the selected topic. The timer keeps running if you reload.";
+
+  function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function defaultTimer() {
+    return {
+      mode: "focus",
+      running: false,
+      endAt: null,
+      remaining: MODES.focus.minutes * 60,
+      topic: "",
+      sessions: 0,
+      today: { date: todayKey(), seconds: 0, sessions: 0 },
+      time: {},
+      savedAt: Date.now(),
+    };
+  }
+
+  function loadTimer() {
+    const base = defaultTimer();
+    try {
+      const raw = localStorage.getItem(TIMER_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      const t = Object.assign(base, parsed);
+      t.today = Object.assign({ date: todayKey(), seconds: 0, sessions: 0 }, parsed.today || {});
+      t.time = parsed.time && typeof parsed.time === "object" ? parsed.time : {};
+      if (!MODES[t.mode]) t.mode = "focus";
+      if (t.today.date !== todayKey()) t.today = { date: todayKey(), seconds: 0, sessions: 0 };
+      if (typeof t.remaining !== "number" || !isFinite(t.remaining)) t.remaining = MODES[t.mode].minutes * 60;
+      if (t.topic && !itemById.has(t.topic)) t.topic = "";
+      if (t.running && typeof t.endAt !== "number") t.running = false;
+      return t;
+    } catch (err) {
+      return base;
+    }
+  }
+
+  let timer = loadTimer();
+  let lastTick = Date.now();
+  let lastSave = 0;
+  let tickHandle = null;
+  let audioCtx = null;
+  let lastPct = 0;
+
+  function saveTimer() {
+    timer.savedAt = Date.now();
+    lastSave = timer.savedAt;
+    try {
+      localStorage.setItem(TIMER_KEY, JSON.stringify(timer));
+    } catch (err) {
+      /* storage unavailable */
+    }
+  }
+
+  function formatDuration(seconds) {
+    const totalMin = Math.floor(seconds / 60);
+    if (totalMin < 1) return "0m";
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+  }
+
+  function ensureAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (err) {
+      /* audio unavailable */
+    }
+  }
+
+  function chime() {
+    try {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      [660, 880].forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, now + i * 0.18);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + i * 0.18 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.18 + 0.5);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(now + i * 0.18);
+        osc.stop(now + i * 0.18 + 0.55);
+      });
+    } catch (err) {
+      /* ignore audio errors */
+    }
+  }
+
+  function accumulate(now) {
+    if (!timer.running) return;
+    const capped = Math.min(now, timer.endAt);
+    const delta = Math.max(0, (capped - lastTick) / 1000);
+    lastTick = Math.max(lastTick, now);
+    if (timer.mode === "focus" && delta > 0) {
+      timer.today.seconds += delta;
+      if (timer.topic) timer.time[timer.topic] = (timer.time[timer.topic] || 0) + delta;
+    }
+  }
+
+  function startTicking() {
+    stopTicking();
+    tickHandle = window.setInterval(tick, 250);
+  }
+
+  function stopTicking() {
+    if (tickHandle !== null) {
+      window.clearInterval(tickHandle);
+      tickHandle = null;
+    }
+  }
+
+  function tick() {
+    const now = Date.now();
+    if (timer.running) {
+      accumulate(now);
+      if (now >= timer.endAt) {
+        completeSession();
+        return;
+      }
+      timer.remaining = Math.ceil((timer.endAt - now) / 1000);
+      if (now - lastSave > 3000) saveTimer();
+    }
+    renderTimer();
+    updateTimeLabels();
+  }
+
+  function completeSession() {
+    const finished = timer.mode;
+    timer.running = false;
+    timer.endAt = null;
+    timer.remaining = 0;
+    stopTicking();
+    chime();
+    if (finished === "focus") {
+      timer.sessions += 1;
+      timer.today.sessions += 1;
+      timer.mode = "short";
+      timer.remaining = MODES.short.minutes * 60;
+      $("timerHint").textContent = "Focus session complete — take a 5-minute break.";
+    } else {
+      timer.mode = "focus";
+      timer.remaining = MODES.focus.minutes * 60;
+      $("timerHint").textContent = "Break over — ready for the next focus session.";
+    }
+    saveTimer();
+    renderTimer();
+    updateTimeLabels();
+  }
+
+  function startPause() {
+    if (timer.running) {
+      const now = Date.now();
+      accumulate(now);
+      timer.remaining = Math.max(0, Math.ceil((timer.endAt - now) / 1000));
+      timer.running = false;
+      timer.endAt = null;
+      stopTicking();
+      saveTimer();
+      renderTimer();
+      updateTimeLabels();
+      return;
+    }
+    if (timer.remaining <= 0) timer.remaining = MODES[timer.mode].minutes * 60;
+    ensureAudio();
+    timer.running = true;
+    lastTick = Date.now();
+    timer.endAt = lastTick + timer.remaining * 1000;
+    $("timerHint").textContent = timer.mode === "focus"
+      ? "Focus session running — stay on one thing."
+      : "Break time — step away from the screen.";
+    startTicking();
+    saveTimer();
+    renderTimer();
+  }
+
+  function resetTimer() {
+    if (timer.running) {
+      accumulate(Date.now());
+      timer.running = false;
+      timer.endAt = null;
+      stopTicking();
+    }
+    timer.remaining = MODES[timer.mode].minutes * 60;
+    $("timerHint").textContent = DEFAULT_HINT;
+    saveTimer();
+    renderTimer();
+    updateTimeLabels();
+  }
+
+  function setMode(mode) {
+    if (!MODES[mode] || mode === timer.mode) return;
+    if (timer.running) {
+      accumulate(Date.now());
+      timer.running = false;
+      timer.endAt = null;
+      stopTicking();
+    }
+    timer.mode = mode;
+    timer.remaining = MODES[mode].minutes * 60;
+    $("timerHint").textContent = DEFAULT_HINT;
+    saveTimer();
+    renderTimer();
+    updateTimeLabels();
+  }
+
+  function updateTitle() {
+    if (timer.running) {
+      const mode = MODES[timer.mode];
+      const remaining = Math.max(0, timer.remaining);
+      const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
+      const ss = String(remaining % 60).padStart(2, "0");
+      document.title = `${mm}:${ss} · ${mode.label}`;
+    } else {
+      document.title = `${lastPct}% · Learning Roadmap`;
+    }
+  }
+
+  function renderTimer() {
+    const mode = MODES[timer.mode];
+    const total = mode.minutes * 60;
+    const remaining = Math.max(0, Math.min(total, timer.remaining));
+    const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
+    const ss = String(remaining % 60).padStart(2, "0");
+    $("timerDisplay").textContent = `${mm}:${ss}`;
+    $("timerModeLabel").textContent = mode.label;
+    const elapsed = total - remaining;
+    $("ringProgress").style.strokeDashoffset = String(RING_C * (1 - elapsed / total));
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === timer.mode);
+    });
+    $("timerStart").textContent = timer.running ? "Pause" : remaining > 0 && remaining < total ? "Resume" : "Start";
+    $("timerCard").classList.toggle("running", timer.running);
+    $("timerToday").textContent = `${formatDuration(timer.today.seconds)} today · ${timer.today.sessions} session${timer.today.sessions === 1 ? "" : "s"}`;
+    updateTitle();
+  }
+
+  function buildTopicSelect() {
+    const select = $("timerTopic");
+    let html = '<option value="">General study</option>';
+    ROADMAP.stages.forEach((stage) => {
+      html += `<optgroup label="${esc(stage.num)} · ${esc(stage.title)}">`;
+      stage.groups.forEach((group) => {
+        group.items.forEach((item) => {
+          const label = group.title ? `${group.title} — ${item.text}` : item.text;
+          html += `<option value="${item.id}">${esc(label)}</option>`;
+        });
+      });
+      html += "</optgroup>";
+    });
+    select.innerHTML = html;
+    select.value = timer.topic || "";
+  }
+
+  function initTimer() {
+    buildTopicSelect();
+    if (timer.running) {
+      const now = Date.now();
+      lastTick = timer.savedAt || now;
+      if (now >= timer.endAt) {
+        accumulate(now);
+        completeSession();
+      } else {
+        lastTick = now;
+        startTicking();
+      }
+    }
+    renderTimer();
+  }
+
   /* ————— Render ————— */
 
   function badgeHTML(statuses) {
@@ -84,7 +375,7 @@
           <svg viewBox="0 0 12 12"><path d="M2 6.2 4.8 9 10 3.2" /></svg>
         </span>
         <span class="item-text">${esc(item.text)}${note}</span>
-        ${badges ? `<span class="badges">${badges}</span>` : ""}
+        <span class="badges"><span class="item-time" data-time="${item.id}"></span>${badges}</span>
       </label>`;
   }
 
@@ -188,6 +479,24 @@
 
   /* ————— Progress ————— */
 
+  function updateTimeLabels() {
+    allItems.forEach((item) => {
+      const el = document.querySelector(`[data-time="${item.id}"]`);
+      if (!el) return;
+      const secs = timer.time[item.id] || 0;
+      el.textContent = secs >= 60 ? formatDuration(secs) : "";
+    });
+    ROADMAP.stages.forEach((stage) => {
+      const items = stage.groups.flatMap((g) => g.items);
+      const sDone = items.filter((i) => state.checked[i.id]).length;
+      const secs = items.reduce((sum, i) => sum + (timer.time[i.id] || 0), 0);
+      const sub = document.querySelector(`[data-stage-sub="${stage.id}"]`);
+      if (sub) {
+        sub.textContent = `${items.length} items · ${sDone} done` + (secs >= 60 ? ` · ${formatDuration(secs)}` : "");
+      }
+    });
+  }
+
   function updateProgress() {
     let done = 0;
     let focusLeft = 0;
@@ -200,6 +509,7 @@
 
     const total = allItems.length;
     const pct = total ? Math.round((done / total) * 100) : 0;
+    lastPct = pct;
 
     $("doneCount").textContent = done;
     $("totalCount").textContent = total;
@@ -209,21 +519,21 @@
     $("topBar").style.width = pct + "%";
     $("topLine").style.width = pct + "%";
     $("topPercent").textContent = pct + "%";
-    document.title = pct + "% · Learning Roadmap";
 
     ROADMAP.stages.forEach((stage) => {
       const items = stage.groups.flatMap((g) => g.items);
       const sDone = items.filter((i) => state.checked[i.id]).length;
       const sPct = items.length ? Math.round((sDone / items.length) * 100) : 0;
 
-      const sub = document.querySelector(`[data-stage-sub="${stage.id}"]`);
       const count = document.querySelector(`[data-stage-count="${stage.id}"]`);
       const bar = document.querySelector(`[data-stage-bar="${stage.id}"]`);
 
-      if (sub) sub.textContent = `${items.length} items · ${sDone} done`;
       if (count) count.textContent = `${sDone} / ${items.length}`;
       if (bar) bar.style.width = sPct + "%";
     });
+
+    updateTimeLabels();
+    updateTitle();
   }
 
   /* ————— Interactions ————— */
@@ -274,6 +584,27 @@
         cb.checked = false;
       });
       updateProgress();
+    });
+
+    /* Timer controls */
+    $("timerStart").addEventListener("click", startPause);
+    $("timerReset").addEventListener("click", resetTimer);
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setMode(btn.dataset.mode));
+    });
+    $("timerTopic").addEventListener("change", (event) => {
+      timer.topic = event.target.value;
+      saveTimer();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (timer.running) {
+        tick();
+        saveTimer();
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      if (timer.running) accumulate(Date.now());
+      saveTimer();
     });
 
     const topbar = $("topbar");
@@ -334,6 +665,7 @@
   /* ————— Init ————— */
 
   renderStatic();
+  initTimer();
   bindEvents();
   animateIn();
 
